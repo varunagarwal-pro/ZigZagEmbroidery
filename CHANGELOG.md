@@ -9,6 +9,12 @@
   and points — on the two newest stretches; they go once the point is
   placed. Pointing at the first point shows the closed shape, and going on
   from an open end previews the next point and closing too.
+- The **Brush** and **Pencil** now turn a hand-drawn line, rectangle,
+  triangle, diamond, regular polygon, star or ellipse into a clean shape:
+  hold the pointer still at the end of the stroke, drag to resize before
+  letting go, then use the selection box in Direct Selection to resize or
+  rotate it. Click away to go back to the Brush or Pencil. Strokes that
+  aren't close to a standard shape stay smoothed.
 
 ## 0.1.28 — 2026-12-24
 
