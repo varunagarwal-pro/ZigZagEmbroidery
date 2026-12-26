@@ -1046,8 +1046,7 @@ impl Workspace {
             draw_outline(overlay, rect, clip, &self.view, &ed.doc.shapes[j], Stroke::new(1.2, accent));
         }
         if !self.window().playing
-            && (self.tool == Tool::Select
-                || (self.tool == Tool::Direct && self.stitch_edit_index(ed).is_none()))
+            && (self.tool == Tool::Select || self.direct_shape_box(ed))
         {
             self.draw_selection_box(ed, overlay, rect);
             self.draw_guides(overlay, rect);

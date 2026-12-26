@@ -2137,7 +2137,7 @@ impl Workspace {
                         ed.set_selection(&[]);
                         // (A shape the Brush or Pencil hold just made: a
                         // click off it hands the Brush or Pencil back.)
-                        if let Some(back) = self.brush_return.take() {
+                        if let Some((back, _)) = self.brush_return.take() {
                             self.request_tool(back);
                         }
                     }
@@ -2256,11 +2256,12 @@ impl Workspace {
         self.want_cursor(cursor);
     }
 
-    /// The selection box's handle under `pos` for Direct Selection, unless
-    /// a point, its handle or a corner's widget of the selected path is
-    /// nearer: those are the point editor's, and sit on the box's corners
-    /// and edges too. (The object's own box handles stay usable on the
-    /// rest of the box and in the turn zone outside a corner.)
+    /// The selection box's handle under `pos` for the shape the Brush or
+    /// Pencil hold just made, unless a point, its handle or a corner's
+    /// widget of the selected path is nearer: those are the point editor's,
+    /// and sit on the box's corners and edges too. (The object's own box
+    /// handles stay usable on the rest of the box and in the turn zone
+    /// outside a corner.)
     fn direct_transform_at(
         &self,
         ed: &Editor,
@@ -2270,9 +2271,7 @@ impl Workspace {
         q: P,
         tol: f64,
     ) -> Option<crate::editor::tools::layout::Handle> {
-        // (Editing an object's stitches: the box round it isn't the
-        // object's shape, and its handles would take the needle points.)
-        if self.stitch_edit_index(ed).is_some() {
+        if !self.direct_shape_box(ed) {
             return None;
         }
         let handle = self.handle_at(ed, rect, pos)?;

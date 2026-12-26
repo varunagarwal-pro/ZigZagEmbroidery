@@ -140,8 +140,8 @@ pub struct Workspace {
     /// as a point of it is dragged.
     pub borrowed: Option<Tool>,
     /// The Brush or Pencil to go back to when what its hold just made is
-    /// clicked away from in Direct Selection.
-    pub brush_return: Option<Tool>,
+    /// clicked away from in Direct Selection, and that shape's uid.
+    pub brush_return: Option<(Tool, usize)>,
     /// Where the connection last shown began and ended, and whose it is
     /// (its uid): where it's shown between while a plan a step behind the
     /// document hasn't its route yet (see `Studio::route_of`).
@@ -268,6 +268,19 @@ impl Workspace {
 
     pub fn guides(&self) -> super::snap::Guides {
         self.guides.get()
+    }
+
+    /// Whether Direct Selection shows the resize box for the shape the
+    /// Brush or Pencil hold just made (while it alone stays selected).
+    pub fn direct_shape_box(&self, ed: &Editor) -> bool {
+        if self.tool != Tool::Direct || self.stitch_edit_index(ed).is_some() {
+            return false;
+        }
+        let Some((_, uid)) = self.brush_return else {
+            return false;
+        };
+        let sel = ed.sel_indices();
+        sel.len() == 1 && ed.doc.shapes.get(sel[0]).is_some_and(|s| s.uid == uid)
     }
 
     /// What the window knows that the tools go by: told before they're

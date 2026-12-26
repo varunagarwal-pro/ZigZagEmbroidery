@@ -121,16 +121,11 @@ const HOLD_ARM: f64 = 0.18;
 const HOLD_FILL: f64 = 0.55;
 /// How long (seconds) the pointer must be held still altogether.
 const HOLD_TIME: f64 = HOLD_ARM + HOLD_FILL;
-/// A pointer move larger than this (screen points, one frame) is drawing,
-/// not resting: it cancels the hold.
-const STILL_DELTA: f32 = 0.05;
 /// How far (screen points) the pointer may drift from where it came to
-/// rest and still count as still.
+/// rest and still count as still: a hand's or pen's small wobble.
 const HOLD_SLOP: f32 = 1.5;
 
 struct BrushGesture {
-    /// The pointer's last screen position.
-    last_pos: Pos2,
     /// Where the pointer came to rest, if it has.
     rest_pos: Pos2,
     /// When the pointer came to rest, if it has.
@@ -149,6 +144,9 @@ struct GestureShape {
     ref_dist: f64,
     scale: f64,
     closed: bool,
+    /// `sketch::recognize` read a standard shape (only then does finishing
+    /// hand it to Direct Selection).
+    recognized: bool,
     /// A straight line's fixed start and the end the pointer moves.
     line: Option<(P, P)>,
 }
@@ -256,9 +254,9 @@ impl BrushState {
         if length * px < 4.0 {
             return None;
         }
-        let (path, closed) = if let Some(sk) = sketch::recognize(samples, px) {
+        let (path, closed, recognized) = if let Some(sk) = sketch::recognize(samples, px) {
             let closed = !matches!(sk.kind, SketchKind::Line);
-            (sk.path, closed)
+            (sk.path, closed, true)
         } else if pencil {
             let (tol_pt, passes) = self.fidelity(true);
             let mut sp = bezier::fit_stroke(samples, tol_pt / px, passes, true)?;
@@ -266,7 +264,7 @@ impl BrushState {
             if sp.anchors.len() < 3 && !sp.anchors.iter().any(|a| a.has_handles()) {
                 return None;
             }
-            (vec![sp], true)
+            (vec![sp], true, false)
         } else {
             let (tol_pt, passes) = self.fidelity(false);
             let tol = tol_pt / px;
@@ -279,7 +277,7 @@ impl BrushState {
                 let settled = self.settled(samples, px);
                 bezier::fit_stroke(&settled, tol, passes, false)?
             };
-            (vec![sp], closed)
+            (vec![sp], closed, false)
         };
         let bounds = bezier::bounds(&path);
         if bounds.is_empty() {
@@ -304,6 +302,7 @@ impl BrushState {
             ref_dist,
             scale: 1.0,
             closed,
+            recognized,
             line,
         })
     }
@@ -325,7 +324,6 @@ impl Workspace {
             self.brush.samples = vec![self.view.to_design(rect, at)];
             self.brush.straight = alt;
             self.brush.gesture = Some(BrushGesture {
-                last_pos: at,
                 rest_pos: at,
                 hold_since: None,
                 shape: None,
@@ -354,7 +352,7 @@ impl Workspace {
                 b.samples.truncate(1);
                 b.samples.push(if shift { bezier::constrain_45(from, q) } else { q });
                 if let Some(g) = &mut b.gesture {
-                    g.last_pos = pos;
+                    g.rest_pos = pos;
                     g.hold_since = None;
                 }
                 self.repaint = true;
@@ -362,14 +360,14 @@ impl Workspace {
                 let b = &mut self.brush;
                 let moved = {
                     let g = b.gesture.get_or_insert(BrushGesture {
-                        last_pos: pos,
                         rest_pos: pos,
                         hold_since: None,
                         shape: None,
                     });
-                    let moved = pos.distance(g.last_pos) > STILL_DELTA
-                        || (g.hold_since.is_some() && pos.distance(g.rest_pos) > HOLD_SLOP);
-                    g.last_pos = pos;
+                    let moved = pos.distance(g.rest_pos) > HOLD_SLOP;
+                    if moved {
+                        g.rest_pos = pos;
+                    }
                     moved
                 };
                 if moved {
@@ -377,7 +375,6 @@ impl Workspace {
                         b.samples.push(q);
                     }
                     if let Some(g) = &mut b.gesture {
-                        g.rest_pos = pos;
                         g.hold_since = None;
                     }
                     self.repaint = true;
@@ -467,9 +464,9 @@ impl Workspace {
             self.brush.call_off();
         }
         self.hint(if pencil {
-            tr("Draw a shape freehand: it's smoothed and filled, closed if you don't close it · Alt for a straight line")
+            tr("Draw a shape freehand: it's smoothed and filled, closed if you don't close it · hold at the end to recognize a shape · Alt for a straight line")
         } else {
-            tr("Paint a line: it's smoothed and sewn as satin (or a run) · end where you began to close it · Alt for a straight line (Shift: 45° steps)")
+            tr("Paint a line: it's smoothed and sewn as satin (or a run) · end where you began to close it · hold at the end to recognize a shape · Alt for a straight line (Shift: 45° steps)")
         });
     }
 
@@ -497,8 +494,12 @@ impl Workspace {
             self.add_brush_path(ed, &path, shape.closed, n)
         };
         if made {
-            self.brush_return = Some(if pencil { Tool::Pencil } else { Tool::Brush });
-            self.request_tool(Tool::Direct);
+            if shape.recognized {
+                if let Some(uid) = ed.sel_index().map(|i| ed.doc.shapes[i].uid) {
+                    self.brush_return = Some((if pencil { Tool::Pencil } else { Tool::Brush }, uid));
+                }
+                self.request_tool(Tool::Direct);
+            }
             self.repaint = true;
         }
     }

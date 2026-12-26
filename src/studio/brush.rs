@@ -439,7 +439,8 @@ mod tests {
         // The selection box is there, with its handles.
         let rect = h.state().ws.canvas_rect;
         assert!(h.state().ws.selection_screen_rect(&h.state().ed, rect).is_some());
-        assert_eq!(h.state().ws.brush_return, Some(Tool::Brush));
+        assert!(h.state().ws.direct_shape_box(&h.state().ed));
+        assert!(matches!(h.state().ws.brush_return, Some((Tool::Brush, _))));
     }
 
     /// In Direct Selection the selection box's handles resize the shape,
@@ -498,8 +499,53 @@ mod tests {
         assert_eq!(h.state().ws.brush_return, None);
     }
 
+    #[test]
+    fn direct_selection_shows_the_resize_box_only_for_a_held_shape() {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), Studio::with_file(None, None));
+        let doc = zigzag::document::Document::from_svg(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">
+                <rect id="square" x="10" y="10" width="10" height="10" fill="#aa0000"/>
+            </svg>"##,
+            "target",
+            None,
+        )
+        .unwrap();
+        h.state_mut().set_document(doc);
+        h.state_mut().set_selection(&[0]);
+        h.state_mut().set_tool(Tool::Direct);
+        h.run_steps(3);
+        {
+            let s = h.state();
+            assert!(!s.ws.direct_shape_box(&s.ed));
+        }
+        let before = {
+            let s = h.state();
+            let r = s.ws.selection_screen_rect(&s.ed, s.ws.canvas_rect).unwrap();
+            (
+                zigzag::bezier::bounds(&s.ed.doc.edit_path(0).unwrap()),
+                r.right_top(),
+            )
+        };
+        // Just outside the corner (the turn zone): it selects points, it
+        // doesn't turn the shape.
+        let from = before.1 + Vec2::new(10.0, -10.0);
+        let to = from + Vec2::new(60.0, 0.0);
+        h.hover_at(from);
+        h.run_steps(1);
+        h.drag_at(from);
+        h.run_steps(1);
+        h.hover_at(to);
+        h.run_steps(1);
+        h.drop_at(to);
+        h.run_steps(3);
+        let after = zigzag::bezier::bounds(&h.state().ed.doc.edit_path(0).unwrap());
+        assert!(after.width() == before.0.width() && after.height() == before.0.height());
+    }
+
     /// A stroke that isn't a standard shape is smoothed when held, and
-    /// still handed to Direct Selection.
+    /// stays in the Brush.
     #[test]
     fn holding_an_irregular_stroke_smooths_it() {
         let mut h = Harness::builder()
@@ -528,7 +574,8 @@ mod tests {
         h.run_steps(4);
         h.drop_at(end);
         h.run_steps(2);
-        assert_eq!(h.state().ws.tool, Tool::Direct);
+        assert_eq!(h.state().ws.tool, Tool::Brush, "stays in the Brush");
+        assert_eq!(h.state().ws.brush_return, None);
         assert_eq!(h.state().ed.doc.shapes.len(), 1);
         let path = h.state().ed.doc.edit_path(0).unwrap();
         assert!(!path[0].closed);
@@ -562,6 +609,33 @@ mod tests {
         assert_eq!(h.state().ed.doc.shapes.len(), 1);
         assert_eq!(h.state().sel_indices(), vec![0]);
         assert_eq!(h.state().ed.undo.len(), 1);
+    }
+
+    /// A pen's small jitter while holding doesn't restart the hold: only
+    /// moving beyond HOLD_SLOP does.
+    #[test]
+    fn a_small_wobble_while_holding_does_not_cancel_the_shape() {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), Studio::with_file(None, None));
+        h.run_steps(2);
+        h.key_press(Key::B);
+        h.run_steps(1);
+        let c = h.state().ws.canvas_rect.center();
+        paint_square(&mut h, c, 90.0);
+        let end = c + Vec2::new(-90.0, -90.0);
+        for k in 0..45usize {
+            let jitter = if k.is_multiple_of(2) { Vec2::new(0.4, 0.2) } else { Vec2::new(-0.4, -0.2) };
+            h.hover_at(end + jitter);
+            h.run_steps(1);
+        }
+        assert!(h.state().ed.doc.shapes.is_empty(), "not added until released");
+        h.drop_at(end);
+        h.run_steps(2);
+        assert_eq!(h.state().ws.tool, Tool::Direct);
+        assert_eq!(h.state().ed.doc.shapes.len(), 1);
+        let path = h.state().ed.doc.edit_path(0).unwrap();
+        assert_eq!(path[0].anchors.len(), 4, "a rectangle's four points");
     }
 
     /// A straight line recognized by the hold has its end moved to the

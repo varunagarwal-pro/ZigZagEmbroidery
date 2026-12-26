@@ -111,7 +111,7 @@ pub fn recognize(samples: &[P], px: f64) -> Option<Sketch> {
         poly = polygon_or_star(&verts, &contour);
     }
     let ellipse = ellipse_of(&contour, diag)
-        .filter(|(_, err)| err.rms <= diag * 0.065 && err.max <= diag * 0.22);
+        .filter(|(_, err)| err.rms <= diag * 0.025 && err.max <= diag * 0.05);
     let poly = poly.and_then(|sk| {
         // A smooth loop read as a polygon bows away from its chords; the
         // simple corner shapes can take a little more hand wobble.
@@ -206,11 +206,11 @@ fn side_straightness(sharp: &BezPath, contour: &[P]) -> f64 {
     (sum / count as f64).sqrt()
 }
 
-/// How far a shape's outline lies from the stroke (design units).
+/// How far a shape's outline and the stroke lie from each other (design units).
 fn path_fit_error(path: &BezPath, contour: &[P]) -> FitError {
     let outline = path_polyline(path);
-    let m = outline.len();
-    if m < 2 || contour.is_empty() {
+    let (m, n) = (outline.len(), contour.len());
+    if m < 2 || n < 2 {
         return FitError {
             rms: f64::INFINITY,
             max: f64::INFINITY,
@@ -218,15 +218,27 @@ fn path_fit_error(path: &BezPath, contour: &[P]) -> FitError {
     }
     let mut sum = 0.0;
     let mut max = 0.0_f64;
+    let mut count = 0usize;
     for &q in contour {
         let d = (0..m)
             .map(|i| dist_segment(q, outline[i], outline[(i + 1) % m]))
             .fold(f64::INFINITY, f64::min);
         sum += d * d;
         max = max.max(d);
+        count += 1;
+    }
+    // The other way too: a guessed shape larger than the stroke (a triangle
+    // round a D) has sides near it, but corners far from it.
+    for &p in &outline {
+        let d = (0..n)
+            .map(|i| dist_segment(p, contour[i], contour[(i + 1) % n]))
+            .fold(f64::INFINITY, f64::min);
+        sum += d * d;
+        max = max.max(d);
+        count += 1;
     }
     FitError {
-        rms: (sum / contour.len() as f64).sqrt(),
+        rms: (sum / count as f64).sqrt(),
         max,
     }
 }
@@ -1239,6 +1251,51 @@ mod tests {
         let e = a[1].p - a[0].p;
         let deg = e.y.atan2(e.x).to_degrees().rem_euclid(90.0);
         assert!((deg - 30.0).abs() < 4.0, "still turned 30°: {deg}");
+    }
+
+    #[test]
+    fn keeps_shapes_that_are_not_close_out_of_the_fits() {
+        let d: Vec<P> = (0..=100)
+            .map(|k| {
+                let t = k as f64 / 100.0;
+                if t < 0.5 {
+                    P::new(0.0, -100.0 + 200.0 * (t / 0.5))
+                } else {
+                    let a = FRAC_PI_2 - std::f64::consts::PI * ((t - 0.5) / 0.5);
+                    P::new(100.0 * a.cos(), 100.0 * a.sin())
+                }
+            })
+            .collect();
+        let bean: Vec<P> = (0..=120)
+            .map(|k| {
+                let t = k as f64 / 120.0 * TAU;
+                let x0 = 100.0 * t.cos();
+                let y = 65.0 * t.sin();
+                let x = if x0 < 0.0 {
+                    x0 + 50.0 * (-(y / (65.0 * 0.6)).powi(2)).exp()
+                } else {
+                    x0
+                };
+                P::new(x, y)
+            })
+            .collect();
+        let trapezoid = sample_poly(&[
+            P::new(-110.0, 70.0),
+            P::new(110.0, 70.0),
+            P::new(50.0, -70.0),
+            P::new(-50.0, -70.0),
+        ]);
+        let kite = sample_poly(&[
+            P::new(0.0, -80.0),
+            P::new(70.0, 0.0),
+            P::new(0.0, 180.0),
+            P::new(-70.0, 0.0),
+        ]);
+        for (name, pts) in [("a D", d), ("a bean", bean), ("a trapezoid", trapezoid), ("a kite", kite)] {
+            if let Some(sk) = recognize(&pts, 1.0) {
+                panic!("{name} should stay smoothed, not become {:?}", sk.kind);
+            }
+        }
     }
 
     #[test]
